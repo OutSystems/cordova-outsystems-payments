@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 The changes documented here do not include those from the original repository.
 
+## 1.2.21
+
+### Fixes
+
+- fix(ios): Do not overwite entitlements reference for Capacitor app (#83)
+
 ## 1.2.20
 
 ### Fixes
