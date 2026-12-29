@@ -247,21 +247,41 @@ function configureIOS(paymentConfig) {
     if (!fs.existsSync(pbxprojPath)) {
         throw new Error(`OUTSYSTEMS_PLUGIN_ERROR: ${pbxprojPath} file not found.`);
     }
-    const entitlementsFileName = 'App.entitlements';
-    const entitlementsPath = path.join(getAppDir(), "App", "App", entitlementsFileName);
-    let entitlements = {};
-    if (fs.existsSync(entitlementsPath)) {
-        entitlements = plist.parse(fs.readFileSync(entitlementsPath, 'utf8'));
-    }
-    entitlements['com.apple.developer.in-app-payments'] = [merchant_id];
-    fs.writeFileSync(entitlementsPath, plist.build(entitlements, { indent: "\t" }));
-
+    // Merge the Apple Pay entitlement into the entitlements file that each build configuration of the
+    // app target already uses (e.g. App_Debug.entitlements / App_Release.entitlements, created by build
+    // actions that set aps-environment, HealthKit, etc.). Never repoint CODE_SIGN_ENTITLEMENTS away from
+    // a file another plugin or build action relies on: that silently drops their entitlements.
+    // Only when a configuration has no entitlements file do we fall back to App.entitlements.
+    const defaultEntitlementsFile = 'App/App.entitlements';
     const project = xcode.project(pbxprojPath);
     project.parseSync();
-    const target = project.getFirstTarget().uuid;
-    project.addBuildProperty('CODE_SIGN_ENTITLEMENTS', `App/${entitlementsFileName}`, 'Release', target);
-    project.addBuildProperty('CODE_SIGN_ENTITLEMENTS', `App/${entitlementsFileName}`, 'Debug', target);
-    fs.writeFileSync(pbxprojPath, project.writeSync());
+    const targetName = String(project.getFirstTarget().firstTarget.name).replace(/^"|"$/g, '');
+    let pbxprojChanged = false;
+
+    ['Debug', 'Release'].forEach((buildName) => {
+        let entitlementsFile = project.getBuildProperty('CODE_SIGN_ENTITLEMENTS', buildName, targetName);
+        entitlementsFile = entitlementsFile ? String(entitlementsFile).replace(/^"|"$/g, '') : '';
+
+        if (!entitlementsFile) {
+            entitlementsFile = defaultEntitlementsFile;
+            project.updateBuildProperty('CODE_SIGN_ENTITLEMENTS', entitlementsFile, buildName, targetName);
+            pbxprojChanged = true;
+        }
+
+        // Paths here are resolved from the Xcode project directory (ios/App), as the existing build and the
+        // shell's builder do. Apple's build settings reference doesn't document this for CODE_SIGN_ENTITLEMENTS.
+        const entitlementsPath = path.join(getAppDir(), "App", entitlementsFile);
+        let entitlements = {};
+        if (fs.existsSync(entitlementsPath)) {
+            entitlements = plist.parse(fs.readFileSync(entitlementsPath, 'utf8'));
+        }
+        entitlements['com.apple.developer.in-app-payments'] = [merchant_id];
+        fs.writeFileSync(entitlementsPath, plist.build(entitlements, { indent: "\t" }));
+    });
+
+    if (pbxprojChanged) {
+        fs.writeFileSync(pbxprojPath, project.writeSync());
+    }
 }
 
 if (platform === "ios") {
